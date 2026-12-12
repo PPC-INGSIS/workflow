@@ -15,7 +15,7 @@ Acá los pasos se definen **una vez**, y cada servicio los llama en una línea.
 | Workflow | Qué hace | Cuándo lo llama un servicio |
 |---|---|---|
 | `gradle-check.yml` | Baja el código del servicio, instala Java y Gradle, y corre `./gradlew check` | En cada pull request |
-| `docker-publish.yml` | Construye la imagen Docker del servicio y la sube a ghcr.io, con el hash del commit como tag | En cada push a `dev` o `main` |
+| `docker-publish.yml` | Construye la imagen Docker del servicio y la sube a ghcr.io, con el hash del commit como tag | En cada push a `dev`: la imagen se construye una sola vez, y prod usa esa misma |
 | `update-infra.yml` | Escribe el hash de la imagen publicada en `versiones.env`, en la rama `dev` del repo `infraestructura`, lo que dispara el deploy a dev | En cada push a `dev`, después de publicar la imagen |
 
 `./gradlew check` es lo que define cada servicio en su build: compilar, tests, ktlint, detekt y cobertura. Este workflow no sabe qué se verifica: solo lo ejecuta.
@@ -45,7 +45,7 @@ name: Publish
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev]
 
 jobs:
   publish:
@@ -81,12 +81,11 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: PPC-INGSIS/workflow/.github/workflows/docker-publish.yml@v4
+    uses: PPC-INGSIS/workflow/.github/workflows/docker-publish.yml@v3
 
   update-infra:
     needs: publish
-    if: github.ref_name == 'dev'
-    uses: PPC-INGSIS/workflow/.github/workflows/update-infra.yml@v4
+    uses: PPC-INGSIS/workflow/.github/workflows/update-infra.yml@v5
     with:
       image: ${{ needs.publish.outputs.image }}
       tag-var: SNIPPETS_TAG
@@ -108,7 +107,7 @@ on:
 
 jobs:
   check:
-    uses: PPC-INGSIS/workflow/.github/workflows/gradle-check.yml@v2
+    uses: PPC-INGSIS/workflow/.github/workflows/gradle-check.yml@v3
 ```
 
 Para compilar con otra versión de Java:
@@ -116,7 +115,7 @@ Para compilar con otra versión de Java:
 ```yaml
 jobs:
   check:
-    uses: PPC-INGSIS/workflow/.github/workflows/gradle-check.yml@v2
+    uses: PPC-INGSIS/workflow/.github/workflows/gradle-check.yml@v3
     with:
       java-version: "17"
 ```
@@ -130,11 +129,13 @@ jobs:
 
 ## Versiones
 
-Los servicios llaman a una **versión fija** (`@v2`), no a `@main`. Así, un cambio en este repo no rompe a todos los servicios a la vez: cada uno pasa a la versión nueva cuando quiere.
+Los servicios llaman a una **versión fija**, no a `@main`. Así, un cambio en este repo no rompe a todos los servicios a la vez: cada uno pasa a la versión nueva cuando quiere.
+
+Hoy usan `gradle-check.yml@v3`, `docker-publish.yml@v3` y `update-infra.yml@v5`. Un tag es de todo el repo, no de un workflow: cada servicio fija el de cada workflow por separado, y solo sube el del que cambió.
 
 | Referencia | Apunta a | Cuándo usarla |
 |---|---|---|
-| `@v2` | Un commit fijo | Siempre, en los servicios |
+| `@vN` | Un commit fijo | Siempre, en los servicios |
 | `@main` | El último commit | Solo para probar un cambio antes de taggearlo |
 
 **Publicar una versión nueva:**
@@ -153,10 +154,6 @@ Un workflow va acá solo si lo usan **dos o más repos**.
 |---|---|
 | Verificar un servicio en cada pull request | El workflow que publica las convenciones de Gradle: lo usa un solo repo, y vive ahí |
 | Construir y publicar la imagen Docker de un servicio | Reglas de formato o de cobertura: ya están dentro de `./gradlew check` |
-| Desplegar un servicio (pendiente) | |
+| Anotar la imagen nueva en `infraestructura` | Desplegar: vive en `infraestructura` (`deploy.yml`), porque lo dispara un cambio en `versiones.env` y despliega todo el stack, no un servicio |
 
-## Qué falta
-
-- `deploy.yml`: desplegar la imagen publicada.
-
-Los tres forman una cadena: **verificar → empaquetar → desplegar**.
+Los tres forman una cadena: **verificar → empaquetar → anotar**. El deploy lo hace `infraestructura` cuando ve la anotación.
